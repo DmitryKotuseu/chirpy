@@ -1,11 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
 	"sync/atomic"
+	"unicode/utf8"
 )
+
+const maxChirpLength = 140
 
 func main() {
 	const port = "8080"
@@ -35,6 +39,29 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 	})
 
+	mux.HandleFunc("POST /api/validate_chirp", func(w http.ResponseWriter, r *http.Request) {
+		type request struct {
+			Body string `json:"body"`
+		}
+		type response struct {
+			Valid bool `json:"valid"`
+		}
+
+		params := request{}
+		if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
+			log.Printf("Error decoding parameters: %s", err)
+			respondWithError(w, http.StatusBadRequest, "Failed to decode parameters")
+			return
+		}
+
+		if utf8.RuneCountInString(params.Body) > maxChirpLength {
+			respondWithError(w, http.StatusBadRequest, "Chirp is too long")
+			return
+		}
+
+		respondWithJSON(w, http.StatusOK, response{Valid: true})
+	})
+
 	srv := &http.Server{
 		Addr:    ":" + port,
 		Handler: mux,
@@ -62,4 +89,21 @@ func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
 		cfg.fileserverHits.Add(1)
 		next.ServeHTTP(w, r)
 	})
+}
+
+func respondWithError(w http.ResponseWriter, code int, msg string) {
+	type errorResponse struct {
+		Error string `json:"error"`
+	}
+	respondWithJSON(w, code, errorResponse{Error: msg})
+}
+
+func respondWithJSON(w http.ResponseWriter, code int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	if payload != nil {
+		if err := json.NewEncoder(w).Encode(payload); err != nil {
+			log.Printf("Failed to encode JSON response: %v", err)
+		}
+	}
 }
